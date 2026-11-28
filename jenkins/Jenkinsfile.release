@@ -2,33 +2,70 @@ pipeline {
     agent any
 
     parameters {
-        string(name: 'RELEASE_TAG', defaultValue: 'v1.0.0', description: 'Semantic version tag (e.g., v1.0.0)')
+        string(
+            name: 'RELEASE_TAG',
+            defaultValue: 'v1.0.0',
+            description: 'Git tag to release (e.g. v1.0.0)'
+        )
     }
 
     environment {
         COMPOSE_PROJECT_NAME = "sms_rel_${env.BUILD_NUMBER}"
         HOST_PORT = "5003"
-        CLEAN_VERSION = "${params.RELEASE_TAG.replaceFirst('^v', '')}"
-        APP_VERSION = "${CLEAN_VERSION}"
+        PYTHON_VERSION = "3.12"
+        APP_VERSION = "${params.RELEASE_TAG.replaceFirst('^v', '')}"
     }
 
     stages {
+        stage('Validate Release Tag') {
+            steps {
+                script {
+                    if (!(params.RELEASE_TAG ==~ /^v\d+\.\d+\.\d+$/)) {
+                        error("Invalid release tag: ${params.RELEASE_TAG}. Expected format: vX.Y.Z")
+                    }
+                }
+            }
+        }
+
         stage('Checkout Release Tag') {
             steps {
                 checkout scm
+                bat 'git fetch --force --tags origin'
+                bat "git checkout --force refs/tags/${params.RELEASE_TAG}"
+                bat 'git log -1 --oneline'
             }
         }
 
-        stage('Build Versioned Production Image') {
+        stage('Setup Environment') {
             steps {
-                bat 'docker compose build'
-                bat 'docker tag student-management-system:%APP_VERSION% student-management-system:latest'
+                bat '''
+                    docker --version
+                    docker compose version
+                    if not exist artifacts mkdir artifacts
+                '''
             }
         }
 
-        stage('Release Verification & Smoke Test') {
+        stage('Build Production Image') {
             steps {
-                bat 'docker compose up -d'
+                bat 'docker compose build web'
+            }
+        }
+
+        stage('Unit Tests') {
+            steps {
+                bat 'docker run --rm -v "%WORKSPACE%/artifacts:/app/artifacts" student-management-system:%APP_VERSION% pytest -v --junitxml=/app/artifacts/release_unit_tests.xml'
+            }
+        }
+
+        stage('Run Docker Containers') {
+            steps {
+                bat 'docker compose up -d --no-build'
+            }
+        }
+
+        stage('Smoke Tests') {
+            steps {
                 bat 'docker run --rm --network %COMPOSE_PROJECT_NAME%_sms_network -v "%WORKSPACE%/scripts:/app/scripts" -v "%WORKSPACE%/artifacts:/app/artifacts" student-management-system:%APP_VERSION% python /app/scripts/smoke_test.py --url http://web:5000 --report /app/artifacts/release_smoke_report.json'
             }
         }
@@ -38,16 +75,27 @@ pipeline {
                 bat '''
                     echo Release Tag: %RELEASE_TAG% > artifacts/release_manifest_%RELEASE_TAG%.txt
                     echo Image: student-management-system:%APP_VERSION% >> artifacts/release_manifest_%RELEASE_TAG%.txt
+                    echo Python Version: %PYTHON_VERSION% >> artifacts/release_manifest_%RELEASE_TAG%.txt
                     docker images student-management-system:%APP_VERSION% >> artifacts/release_manifest_%RELEASE_TAG%.txt
+                    docker tag student-management-system:%APP_VERSION% student-management-system:latest
                 '''
+            }
+        }
+
+        stage('Archive Artifacts') {
+            steps {
+                archiveArtifacts artifacts: 'artifacts/*.json, artifacts/*.xml, artifacts/release_manifest_*.txt', allowEmptyArchive: false
             }
         }
     }
 
     post {
-        always {
-            bat 'docker compose down -v'
-            archiveArtifacts artifacts: 'artifacts/*.json, artifacts/release_manifest_*.txt', allowEmptyArchive: true
-        }
+    always {
+        bat(returnStatus: true, script: 'docker compose down -v --remove-orphans')
     }
+
+    unsuccessful {
+        archiveArtifacts artifacts: 'artifacts/*.json, artifacts/*.xml, artifacts/release_manifest_*.txt', allowEmptyArchive: true
+    }
+}
 }

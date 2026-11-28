@@ -5,6 +5,7 @@ pipeline {
         COMPOSE_PROJECT_NAME = "sms_dev_${env.BUILD_NUMBER}"
         HOST_PORT = "5002"
         APP_VERSION = "dev-${env.BUILD_NUMBER}"
+        PYTHON_VERSION = "3.12"
     }
 
     stages {
@@ -14,37 +15,84 @@ pipeline {
             }
         }
 
-        stage('Parallel Build & Unit Tests (Python 3.11 & 3.12)') {
+        stage('Setup Environment') {
+            steps {
+                bat '''
+                    docker --version
+                    docker compose version
+                    if not exist artifacts mkdir artifacts
+                '''
+            }
+        }
+
+        stage('Parallel Docker Builds') {
             parallel {
-           stage('Python 3.11 Matrix') {
-    steps {
-        bat 'docker build --build-arg PYTHON_VERSION=3.11 --build-arg APP_VERSION=%APP_VERSION%-py311 -t sms-test-py311:%BUILD_NUMBER% .'
-        bat 'docker run --rm sms-test-py311:%BUILD_NUMBER% pytest -v'
-        bat 'docker rmi -f sms-test-py311:%BUILD_NUMBER%'
-    }
-}
-                stage('Python 3.12 Matrix') {
+                stage('Build Python 3.11') {
                     steps {
-                        bat 'docker build --build-arg PYTHON_VERSION=3.12 --build-arg APP_VERSION=%APP_VERSION% -t sms-test-py312:%BUILD_NUMBER% .'
-                        bat 'docker run --rm sms-test-py312:%BUILD_NUMBER% pytest -v'
-                        bat 'docker rmi -f sms-test-py312:%BUILD_NUMBER%'
+                        bat 'docker build --build-arg PYTHON_VERSION=3.11 --build-arg APP_VERSION=%APP_VERSION%-py311 -t sms-test-py311:%BUILD_NUMBER% .'
+                    }
+                }
+
+                stage('Build Python 3.12') {
+                    steps {
+                        bat 'docker build --build-arg PYTHON_VERSION=3.12 --build-arg APP_VERSION=%APP_VERSION%-py312 -t sms-test-py312:%BUILD_NUMBER% .'
                     }
                 }
             }
         }
 
-        stage('Integration Deploy & Smoke Test') {
+        stage('Parallel Unit Tests') {
+            parallel {
+                stage('Test Python 3.11') {
+                    steps {
+                        bat 'docker run --rm -v "%WORKSPACE%/artifacts:/app/artifacts" sms-test-py311:%BUILD_NUMBER% pytest -v --junitxml=/app/artifacts/dev_py311_tests.xml'
+                    }
+                    post {
+                        always {
+                            bat(returnStatus: true, script: 'docker rmi -f sms-test-py311:%BUILD_NUMBER%')
+                        }
+                    }
+                }
+
+                stage('Test Python 3.12') {
+                    steps {
+                        bat 'docker run --rm -v "%WORKSPACE%/artifacts:/app/artifacts" sms-test-py312:%BUILD_NUMBER% pytest -v --junitxml=/app/artifacts/dev_py312_tests.xml'
+                    }
+                    post {
+                        always {
+                            bat(returnStatus: true, script: 'docker rmi -f sms-test-py312:%BUILD_NUMBER%')
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Run Docker Containers') {
             steps {
                 bat 'docker compose up -d --build'
+            }
+        }
+
+        stage('Smoke Tests') {
+            steps {
                 bat 'docker run --rm --network %COMPOSE_PROJECT_NAME%_sms_network -v "%WORKSPACE%/scripts:/app/scripts" -v "%WORKSPACE%/artifacts:/app/artifacts" student-management-system:%APP_VERSION% python /app/scripts/smoke_test.py --url http://web:5000 --report /app/artifacts/dev_smoke_report.json'
+            }
+        }
+
+        stage('Archive Artifacts') {
+            steps {
+                archiveArtifacts artifacts: 'artifacts/*.json, artifacts/*.xml', allowEmptyArchive: false
             }
         }
     }
 
     post {
-        always {
-            bat 'docker compose down -v'
-            archiveArtifacts artifacts: 'artifacts/*.json', allowEmptyArchive: true
-        }
+    always {
+        bat(returnStatus: true, script: 'docker compose down -v --remove-orphans')
     }
+
+    unsuccessful {
+        archiveArtifacts artifacts: 'artifacts/*.json, artifacts/*.xml', allowEmptyArchive: true
+    }
+}
 }
