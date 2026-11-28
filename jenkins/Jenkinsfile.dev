@@ -1,3 +1,4 @@
+
 pipeline {
     agent any
 
@@ -81,18 +82,23 @@ pipeline {
 
         stage('Archive Artifacts') {
             steps {
-                archiveArtifacts artifacts: 'artifacts/*.json, artifacts/*.xml', allowEmptyArchive: false
+                bat '''
+                    echo Pipeline: sms-dev > artifacts/dev_pipeline_report.txt
+                    echo Build: #%BUILD_NUMBER% >> artifacts/dev_pipeline_report.txt
+                    echo Status: PASSED >> artifacts/dev_pipeline_report.txt
+                '''
+                archiveArtifacts artifacts: 'artifacts/*.json, artifacts/*.xml, artifacts/*.txt', allowEmptyArchive: false
             }
         }
     }
 
     post {
-    always {
-        bat(returnStatus: true, script: 'docker compose down -v --remove-orphans')
-    }
+        always {
+            bat(returnStatus: true, script: 'docker compose down -v --remove-orphans')
+        }
 
-    unsuccessful {
-        archiveArtifacts artifacts: 'artifacts/*.json, artifacts/*.xml', allowEmptyArchive: true
+        unsuccessful {
+            archiveArtifacts artifacts: 'artifacts/*.json, artifacts/*.xml, artifacts/*.txt', allowEmptyArchive: true
+        }
     }
-}
 }
