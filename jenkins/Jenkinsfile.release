@@ -10,11 +10,12 @@ pipeline {
     }
 
     environment {
-        COMPOSE_PROJECT_NAME = "sms_rel_${env.BUILD_NUMBER}"
-        HOST_PORT = "5003"
-        PYTHON_VERSION = "3.12"
-        APP_VERSION = "${params.RELEASE_TAG.replaceFirst('^v', '')}"
-    }
+    COMPOSE_PROJECT_NAME = "sms_rel_${env.BUILD_NUMBER}"
+    HOST_PORT = "5003"
+    PYTHON_VERSION = "3.12"
+    RELEASE_VERSION_TAG = "${params.RELEASE_TAG}"
+    APP_VERSION = "${params.RELEASE_TAG.replaceFirst('^v', '')}"
+}
 
     stages {
         stage('Validate Release Tag') {
@@ -71,16 +72,16 @@ pipeline {
         }
 
         stage('Generate Release Manifest') {
-            steps {
-                bat '''
-                    echo Release Tag: %RELEASE_TAG% > artifacts/release_manifest_%RELEASE_TAG%.txt
-                    echo Image: student-management-system:%APP_VERSION% >> artifacts/release_manifest_%RELEASE_TAG%.txt
-                    echo Python Version: %PYTHON_VERSION% >> artifacts/release_manifest_%RELEASE_TAG%.txt
-                    docker images student-management-system:%APP_VERSION% >> artifacts/release_manifest_%RELEASE_TAG%.txt
-                    docker tag student-management-system:%APP_VERSION% student-management-system:latest
-                '''
-            }
-        }
+    steps {
+        bat '''
+            echo Release Tag: %RELEASE_VERSION_TAG% > artifacts/release_manifest_%RELEASE_VERSION_TAG%.txt
+            echo Image: student-management-system:%APP_VERSION% >> artifacts/release_manifest_%RELEASE_VERSION_TAG%.txt
+            echo Python Version: %PYTHON_VERSION% >> artifacts/release_manifest_%RELEASE_VERSION_TAG%.txt
+            docker images student-management-system:%APP_VERSION% >> artifacts/release_manifest_%RELEASE_VERSION_TAG%.txt
+            docker tag student-management-system:%APP_VERSION% student-management-system:latest
+        '''
+    }
+}
 
         stage('Archive Artifacts') {
             steps {
