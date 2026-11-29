@@ -1,14 +1,16 @@
+
 pipeline {
     agent any
 
     environment {
-        COMPOSE_PROJECT_NAME = "sms_pr_${BUILD_NUMBER}"
+        COMPOSE_PROJECT_NAME = "sms_pr_${env.BUILD_NUMBER}"
         HOST_PORT = "${5100 + (env.BUILD_NUMBER.toInteger() % 800)}"
-        APP_VERSION = "pr-${BUILD_NUMBER}"
+        APP_VERSION = "pr-${env.BUILD_NUMBER}"
+        PYTHON_VERSION = "3.12"
     }
 
     stages {
-        stage('Checkout') {
+        stage('Checkout PR Branch') {
             when {
                 anyOf {
                     changeRequest target: 'dev'
@@ -20,7 +22,7 @@ pipeline {
             }
         }
 
-        stage('Setup') {
+        stage('Setup Environment') {
             when {
                 anyOf {
                     changeRequest target: 'dev'
@@ -29,17 +31,17 @@ pipeline {
             }
             steps {
                 bat '''
-                if not exist artifacts mkdir artifacts
-                docker --version
-                docker compose version
-                echo Target Branch: %CHANGE_TARGET%
-                echo Source Branch: %CHANGE_BRANCH%
-                echo Isolated Host Port: %HOST_PORT%
+                    if not exist artifacts mkdir artifacts
+                    docker --version
+                    docker compose version
+                    echo Target Branch: %CHANGE_TARGET%
+                    echo Source Branch: %CHANGE_BRANCH%
+                    echo Isolated Host Port: %HOST_PORT%
                 '''
             }
         }
 
-        stage('Build') {
+        stage('Build Docker Image') {
             when {
                 anyOf {
                     changeRequest target: 'dev'
@@ -47,12 +49,23 @@ pipeline {
                 }
             }
             steps {
-                bat 'docker compose build'
+                bat 'docker compose build web'
+            }
+        }
+
+        stage('Unit Tests') {
+            when {
+                anyOf {
+                    changeRequest target: 'dev'
+                    expression { return env.CHANGE_TARGET == null }
+                }
+            }
+            steps {
                 bat 'docker run --rm -v "%WORKSPACE%/artifacts:/app/artifacts" student-management-system:%APP_VERSION% pytest -v --junitxml=/app/artifacts/pr_unit_tests.xml'
             }
         }
 
-        stage('Run (Docker)') {
+        stage('Run Docker Containers') {
             when {
                 anyOf {
                     changeRequest target: 'dev'
@@ -60,11 +73,11 @@ pipeline {
                 }
             }
             steps {
-                bat 'docker compose up -d'
+                bat 'docker compose up -d --no-build'
             }
         }
 
-        stage('Smoke Test') {
+        stage('Smoke Tests') {
             when {
                 anyOf {
                     changeRequest target: 'dev'
@@ -85,10 +98,10 @@ pipeline {
             }
             steps {
                 bat '''
-                echo Pipeline: sms-pr-multibranch > artifacts/pr_pipeline_report.txt
-                echo Build: #%BUILD_NUMBER% >> artifacts/pr_pipeline_report.txt
-                echo PR ID: %CHANGE_ID% (%CHANGE_BRANCH% -> %CHANGE_TARGET%) >> artifacts/pr_pipeline_report.txt
-                echo Status: PASSED >> artifacts/pr_pipeline_report.txt
+                    echo Pipeline: sms-pr-multibranch > artifacts/pr_pipeline_report.txt
+                    echo Build: #%BUILD_NUMBER% >> artifacts/pr_pipeline_report.txt
+                    echo PR ID: %CHANGE_ID% (%CHANGE_BRANCH% -^> %CHANGE_TARGET%) >> artifacts/pr_pipeline_report.txt
+                    echo Status: PASSED >> artifacts/pr_pipeline_report.txt
                 '''
                 archiveArtifacts artifacts: 'artifacts/*.json, artifacts/*.xml, artifacts/*.txt', allowEmptyArchive: false
             }
@@ -97,7 +110,11 @@ pipeline {
 
     post {
         always {
-            bat 'docker compose down -v'
+            bat(returnStatus: true, script: 'docker compose down -v --remove-orphans')
+        }
+
+        unsuccessful {
+            archiveArtifacts artifacts: 'artifacts/*.json, artifacts/*.xml, artifacts/*.txt', allowEmptyArchive: true
         }
     }
 }
