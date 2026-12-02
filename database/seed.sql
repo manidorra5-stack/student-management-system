@@ -1,3 +1,6 @@
+SET NAMES utf8mb4;
+SET CHARACTER SET utf8mb4;
+
 -- ============================================================================
 -- Student Management System - Initial Seed Data
 -- Default credentials:

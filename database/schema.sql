@@ -1,3 +1,6 @@
+SET NAMES utf8mb4;
+SET CHARACTER SET utf8mb4;
+
 -- ============================================================================
 -- Student Management System - Relational Database Schema (MySQL 8.0)
 -- ISG Sousse - 3 LIG - DevOps Project
